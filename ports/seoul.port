@@ -2,9 +2,9 @@ LICENSE   := GPLv2
 VERSION   := git
 DOWNLOADS := seoul.git
 
-# branch genode_26_08
+# branch genode_26_12
 URL(seoul) := https://github.com/alex-ab/seoul.git
-REV(seoul) := 7e8d02187ad3d58f55701a4535c5eac0a5a11aec
+REV(seoul) := de8f3bef7db9fb9fef4acab9dbe6c736864f9381
 DIR(seoul) := src/app/seoul
 
 #

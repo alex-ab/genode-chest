@@ -32,12 +32,14 @@ import_from_depot [depot_user]/src/[base_src] \
                   [depot_user]/src/nitpicker \
                   [depot_user]/src/pc_usb_host \
                   [depot_user]/src/usb_hid \
+                  [depot_user]/src/usb \
                   [depot_user]/src/vfs \
                   [depot_user]/src/vfs_import \
                   [depot_user]/src/ps2 \
                   [depot_user]/raw/drivers_interactive-pc \
                   [depot_user]/pkg/themed_wm \
                   [depot_user]/src/report_rom \
+                  [depot_user]/src/pc_platform \
                   [depot_user]/src/platform \
                   [depot_user]/src/acpi \
                   [depot_user]/src/pci_decode \
@@ -53,6 +55,10 @@ if {![info exists vdi_name]}       { set vdi_name       "guest.vdi" }
 if {![info exists image]}          { set image          "seoul-disc.raw" }
 if {![info exists use_model_xhci]} { set use_model_xhci 0 }
 if {![info exists use_nic]}        { set use_nic        1 }
+
+if {![info exists use_nic_direct]}    { set use_nic_direct  0 }
+if {![info exists use_nvme_direct]}   { set use_nvme_direct 0 }
+if {![info exists image_nvme_direct]} { set image_nvme_direct "seoul-disc-nvme-direct.raw" }
 
 if {$use_fs_rump   } { import_from_depot [depot_user]/src/vfs_rump }
 if {$use_part_block} { import_from_depot [depot_user]/src/part_block }
@@ -108,6 +114,21 @@ if {[have_include power_on/qemu] && $use_block_sata} {
 
 }
 
+if {[have_include power_on/qemu] && $use_nvme_direct} {
+	if {![file exists bin/$image_nvme_direct]} {
+		set dd     [installed_command dd]
+
+		catch { exec $dd if=/dev/zero of=bin/$image_nvme_direct bs=1M count=1000 }
+	}
+
+	append qemu_args " -device pcie-root-port,id=root_port2 "
+	append qemu_args " -drive id=nvme1,file=bin/$image_nvme_direct,format=raw,if=none "
+	append qemu_args " -device nvme,drive=nvme1,serial=fnord,id=nvme0n2,bus=root_port2 "
+	append qemu_args " -boot d"
+	# due to nvme serial:fnord it is diasabled by tool/run/poweron/qemu
+	append qemu_args " -serial mon:stdio "
+}
+
 proc config_ahci { } {
 
 	global use_drv_ahci
@@ -122,21 +143,20 @@ proc config_ahci { } {
 	}
 
 	append config_ahci {
-config
 + start ahci | priority: -2 | ram: 10M
   + provides
   | + service Block
-  + config }
+  + config}
 
 append_if [expr $use_block_sata && !$use_part_block] config_ahci {
     + policy | label: seoul -> disk0 | device: 0 | writeable: yes
-    + policy | label: seoul -> disk1 | device: 1 | writeable: yes }
+    + policy | label: seoul -> disk1 | device: 1 | writeable: yes}
 append_if [expr $use_block_vdi && !$use_part_block] config_ahci {
-    + policy | label: rump_fs ->  | device: 0 | writeable: yes }
+    + policy | label: rump_fs ->  | device: 0 | writeable: yes}
 append_if [expr $use_block_vdi && $use_part_block] config_ahci {
-    + policy | label_prefix: part_block ->  | device: 0 | writeable: yes }
+    + policy | label_prefix: part_block ->  | device: 0 | writeable: yes}
 append_if [expr $use_block_sata && $use_part_block] config_ahci {
-    + policy | label_prefix: part_block ->  | device: 0 | writeable: yes }
+    + policy | label_prefix: part_block ->  | device: 0 | writeable: yes}
 
 	return $config_ahci
 }
@@ -158,15 +178,15 @@ proc config_nvme { } {
 + start nvme | caps: 120 | priority: -2 | ram: 24M
   + provides
   | + service Block
-  + config | max_hmb_size: 16M | verbose_regs: yes | verbose_identify: yes }
+  + config | max_hmb_size: 16M | verbose_regs: yes | verbose_identify: yes}
 append_if [expr $use_block_sata && !$use_part_block] config_nvme {
-    + policy | label: seoul -> disk0 | writeable: yes }
+    + policy | label: seoul -> disk0 | writeable: yes}
 append_if [expr $use_block_vdi && !$use_part_block] config_nvme {
-    + policy | label: rump_fs -> | writeable: yes }
+    + policy | label: rump_fs -> | writeable: yes}
 append_if [expr $use_block_vdi && $use_part_block] config_nvme {
-    + policy | label_prefix: part_block -> | writeable: yes }
+    + policy | label_prefix: part_block -> | writeable: yes}
 append_if [expr $use_block_sata && $use_part_block] config_nvme {
-    + policy label_prefix: part_block -> | writeable: yes }
+    + policy label_prefix: part_block -> | writeable: yes}
 
 	return $config_nvme
 }
@@ -217,12 +237,12 @@ proc config_part_block { } {
     + policy
     |        label:     seoul -> disk0
     |        partition: } $partition_raw  {
-    |        writeable: yes }
+    |        writeable: yes}
 	append config_part_block {
     + policy
              label:     rump_fs ->
              partition: } $partition_rump {
-             writeable: yes }
+             writeable: yes}
 
 	return $config_part_block
 }
@@ -231,6 +251,7 @@ proc config_part_block { } {
 proc config_ram_fs { } {
 
 	set config_ram_fs {
+
 + start ram_fs | ram: 38M | priority: -2
   + binary vfs
   + provides
@@ -258,7 +279,7 @@ proc config_ram_fs { } {
   | + policy | label: seoul -> / | root: / | writeable: yes
   + route
     + any-service
-      + parent }
+      + parent}
 
 	return $config_ram_fs
 }
@@ -280,6 +301,7 @@ set build_components {
 	driver/rtc
 	app/seoul
 	server/record_play_mixer
+	driver/platform
 }
 
 lappend_if $use_block_vdi       build_components server/vdi_block
@@ -335,8 +357,13 @@ append vm_cfg {
   + vbios_keyboard | host_keyboard: 0x10000
   + vbios_mem
   + vbios_time
-  + vbios_reset
-}
+  + vbios_reset}
+
+append_if $use_nic_direct vm_cfg {
+  + dpci | class: 2 | subclass: 0 | map_mode: 1 | . NETWORK}
+
+append_if $use_nvme_direct vm_cfg {
+  + dpci | class: 1 | subclass: 8 | map_mode: 1 | . NVME}
 
 if {$use_multiboot} {
 	if {[info exists use_multiboot_modaddr]} {
@@ -369,7 +396,7 @@ if {!$use_multiboot} {
 	if {$use_model_ahci} {
 		append vm_cfg {
   + ahci  | mem: 0xe0800000
-  + drive | sigma0drive: 0 | controller: 0 | port: 0 }
+  + drive | sigma0drive: 0 | controller: 0 | port: 0}
 
 		if {$use_disk_count > 1} {
 			append vm_cfg {
@@ -456,9 +483,12 @@ set config {config | verbose: no | prio_levels: 4
   | + service Report
   | + service ROM
   + config
-    + policy | label: pci_decode -> system | report: acpi -> acpi
-    + policy | label: platform -> devices  | report: pci_decode -> devices
-    + policy | label: usb_hid -> report    | report: usb -> devices
+    + policy | label: seoul -> acpi            | report: acpi -> acpi
+    + policy | label: pci_decode -> system     | report: acpi -> acpi
+    + policy | label: usb_hid -> report        | report: usb -> devices
+    + policy | label: platform -> devices      | report: pci_decode -> devices
+    + policy | label: platform -> system       | report: dummy
+    + policy | label: platform -> sleep_states | report: dummy
 
 + start acpi | caps: 350 | ram: 4M | priority: -1
   + route
@@ -476,28 +506,36 @@ set config {config | verbose: no | prio_levels: 4
       + any-child
 
 + start platform | caps: 400 | ram: 6M | managing_system: yes | priority: -2
+  + binary platform
   + provides
   | + service Platform
   | + service Dma
   + config
-  | + policy | label_prefix: ps2
-  | | + device ps2
-  | + policy | label_prefix: ahci
-  | | + pci | class: AHCI
-  | + policy | label_prefix: nvme | info: yes
-  | | + pci | class: NVME
-  | + policy | label_prefix: nic | info: yes
-  | | + pci | class: ETHERNET
-  | + policy | label_prefix: audio
-  | | + pci | class: AUDIO
-  | | + pci | class: HDAUDIO
-  | + policy | label_prefix: fb | info: yes
-  | | + pci | class: VGA
-  | + policy | label_prefix: usb | info: yes
-  |   + pci | class: USB
+    + policy | label_prefix: ps2              | + device ps2
+    + policy | label_prefix: ahci             | + pci | class: AHCI
+    + policy | label_prefix: fb   | info: yes | + pci | class: VGA
+    + policy | label_prefix: usb  | info: yes | + pci | class: USB
+    + policy | label_prefix: audio
+      + pci | class: AUDIO
+      + pci | class: HDAUDIO}
+
+append_if $use_nic config {
+    + policy | label_prefix: nic  | info: yes | + pci | class: ETHERNET}
+
+append_if $use_nic_direct config {
+    + policy | label_prefix: seoul | info: yes | + pci | class: ETHERNET}
+
+append_if $use_drv_nvme config {
+    + policy | label_prefix: nvme | info: yes | + pci | class: NVME}
+
+append_if $use_nvme_direct config {
+    + policy | label_prefix: seoul | info: yes | + pci | class: NVME}
+
+append config {
   + route
-    + service ROM | label: devices
-    | + child platform_reports
+    + service ROM | label: devices      | + child platform_reports
+    + service ROM | label: system       | + child platform_reports
+    + service ROM | label: sleep_states | + child platform_reports
     + any-service
       + parent
       + any-child
@@ -528,34 +566,28 @@ set config {config | verbose: no | prio_levels: 4
       + any-child}
 
 append_if $use_usb config {
-+ start usb | priority: -2 | caps: 200 | ram: 12M
-  + binary pc_usb_host
++ start usb | priority: -2 | caps: 200 | ram: 1M
   + provides
   | + service Usb
+  | + service Usb_host
   + config
   | + report | devices: yes
-  | + policy | label_prefix: usb_hid
-  | | + device | class: 0x3
-  | + policy | label_prefix: seoul
-  |   + device
+  | + policy | label_prefix: usb_hid | + device | class: 0x3
+  | + policy | label_prefix: seoul   | + device
   + route
-    + service Report
-    | + child report_rom
+    + service Report | + child report_rom
+    + service Dma    | + child platform | label: usb
     + any-service
       + parent
       + any-child
 
-+ start usb_hid | priority: -2 | caps: 140 | ram: 11M
++ start usb_hid | priority: -2 | caps: 200 | ram: 11M
   + config | use_report: yes
   + route
-    + service Report
-    | + child report_rom
-    + service Event
-    | + child event_filter | label: usb
-    + service ROM | label: report
-    | + child report_rom
-    + service Usb
-    | + child usb
+    + service Report              | + child report_rom
+    + service Event               | + child event_filter | label: usb
+    + service ROM | label: report | + child report_rom
+    + service Usb                 | + child usb
     + any-service
       + parent
       + any-child}
@@ -596,7 +628,7 @@ append_if $use_audio config {
       + parent
       + any-child}
 
-append config { } [config_nvme] { } [config_ahci] { } [config_part_block] { } [config_ram_fs] { }
+append config {} [config_nvme] {} [config_ahci] {} [config_part_block] {} [config_ram_fs] {}
 
 append_if [expr $use_vfs_block && $use_block_ram] config {
 + start vfs_block | priority: -2 | caps: 400 | ram: 300M
@@ -607,7 +639,7 @@ append_if [expr $use_vfs_block && $use_block_ram] config {
     | + ram
     | + import
     |   + rom } $image {
-    + default-policy | file: /} $image { | block_size: 512 | writeable: yes }
+    + default-policy | file: /} $image { | block_size: 512 | writeable: yes}
 
 append_if [expr $use_vfs_block && $use_block_sata] config {
 + start vfs_block | priority: -2 | caps: 300 | ram: 300M
@@ -616,7 +648,7 @@ append_if [expr $use_vfs_block && $use_block_sata] config {
   + config
     + vfs
     | + fs
-    + default-policy | file: /} $image { | block_size: 512 | writeable: yes }
+    + default-policy | file: /} $image { | block_size: 512 | writeable: yes}
 
 append_if $use_fs_rump config {
 + start rump_fs | priority: -2 | caps: 500 | ram: 356M
@@ -627,15 +659,15 @@ append_if $use_fs_rump config {
   | | + rump | fs: ext2fs | ram: 50M
   | + default-policy | root: / | writeable: yes
   + route
-    + service Timer | + child timer }
+    + service Timer | + child timer}
 append_if [expr $use_fs_rump && $use_part_block] config {
-    + service Block | + child part_block }
+    + service Block | + child part_block}
 append_if [expr $use_fs_rump && !$use_part_block && $use_drv_ahci] config {
-    + service Block | + child ahci }
+    + service Block | + child ahci}
 append_if [expr $use_fs_rump && !$use_part_block && $use_drv_nvme] config {
-    + service Block | + child nvme }
+    + service Block | + child nvme}
 append_if $use_fs_rump config {
-    + any-service   | + parent }
+    + any-service   | + parent}
 
 append_if $use_block_vdi config {
 + start vdi_block | priority: -2 | ram: 8M
@@ -650,7 +682,7 @@ append_if $use_block_vdi config {
     | + child rump_fs
     + any-service
       + parent
-      + any-child }
+      + any-child}
 
 append_if $use_genode_iso config {
 + start vfs_block | priority: -2 | caps: 100 | ram: 16M
@@ -667,7 +699,7 @@ append_if $use_genode_iso config {
     + service Block
     | + child vfs_block
     + any-service
-      + parent }
+      + parent}
 
 append_if $use_nic config {
 + start nic | caps: 150 | priority: -3 | ram: 16M
@@ -701,54 +733,50 @@ append_if $use_nic config {
       | + permit-any | domain: uplink
       + udp | dst: 0.0.0.0/0
       | + permit-any | domain: uplink
-      + icmp | dst: 0.0.0.0/0 | domain: uplink }
+      + icmp | dst: 0.0.0.0/0 | domain: uplink}
 
 append config {
 + start fb | priority: -2 | caps: 200 | ram: 20M
   + binary } $fb_name {
   + route
-  | + service Report
-  | | + child report_rom
-  | + service Timer
-  | | + child timer
-  | + service Capture
-  | | + child nitpicker
-  | + service Platform
-  | | + any-child
+  | + service Report   | + child report_rom
+  | + service Timer    | + child timer
+  | + service Capture  | + child nitpicker
+  | + service Platform | + any-child
   | + any-service
-  |   + parent }
+  |   + parent}
 append_if [expr ![have_include "power_on/qemu"]] config {
-  + config | width: 1280 | height: 960 }
+  + config | width: 1280 | height: 960}
 append config {
-  + config }
+  + config}
 
 append_if $use_top config {
 + start top | ram: 2M
   + config | period_ms: 15000
   + route
-    + service TRACE
-    | + parent | label:
+    + service TRACE | + parent | label:
     + any-service
       + parent
-      + any-child }
+      + any-child}
 
 append config {
 + start seoul | priority: -3 | caps: 2000 | ram: } $memory_vmm_vm {
   + binary seoul
   + route
     + service Timer | + child timer
-    + service ROM | label: config | + parent | label: vm_seoul.cfg }
+    + service ROM | label: acpi | + child platform_reports
+    + service ROM | label: config | + parent | label: vm_seoul.cfg}
 append_if $use_genode_iso config {
     + service ROM | unscoped_label: seoul     | + parent
     + service ROM | unscoped_label: ld.lib.so | + parent
     + service ROM | label: platform_info      | + parent
-    + service ROM                             | + child iso9660 }
+    + service ROM                             | + child iso9660}
 append_if [expr  $use_block_vdi && !$use_vfs_block] config {
-    + service Block | + child vdi_block }
+    + service Block | + child vdi_block}
 append_if [expr !$use_block_vdi &&  $use_vfs_block] config {
-    + service Block | + child vfs_block }
+    + service Block | + child vfs_block}
 append_if [expr !$use_block_vdi && !$use_vfs_block && $use_block_sata && $use_part_block] config {
-    + service Block | + child part_block }
+    + service Block | + child part_block}
 append config {
     + service Gui                   | + child wm
     + service Rtc                   | + child pc_rtc
@@ -765,14 +793,14 @@ append config {
   | + service Gui
   | + service Capture
   | + service Event
-  + config
+  + config | focus: rom
   | + capture
   | + event
   | + report | focus: yes | hover: yes
-  | + domain pointer | layer: 1 | content: client | label: no | origin:  pointer
-  | + domain panel   | layer: 2 | content: client | label: no | focus:   none
-  | + domain default | layer: 3 | content: client | label: no | focus:   click | hover:   always
-  | + policy         | label_prefix: pointer | domain:       pointer
+  | + domain pointer | layer: 1 | content: client | label: no | origin: pointer
+  | + domain panel   | layer: 2 | content: client | label: no | focus:  none
+  | + domain default | layer: 3 | content: client | label: no | focus:  click | hover:   always
+  | + policy         | label_prefix: pointer | domain: pointer
   | + default-policy | domain: default
   + route
     + service Timer  | + child timer
@@ -782,45 +810,38 @@ append config {
       + any-child
 
 + start pointer | priority: -2 | ram: 2M
-  + provides
-  | + service Report
+  + provides | + service Report
   + config | shapes: yes | verbose: no
   + route
-    + service Gui
-    | + child nitpicker
-    + service ROM | label: hover
-    | + child report_rom
-    + service ROM | label: xray
-    | + child report_rom
+    + service Gui                | + child nitpicker
+    + service ROM | label: hover | + child report_rom
+    + service ROM | label: xray  | + child report_rom
     + any-service
       + parent
 
 + start report_rom | priority: -2 | ram: 2M
   + provides
-  | + service Report
-  | + service ROM
+    + service Report
+    + service ROM
   + config
-    + policy | label: pointer -> hover | report: nitpicker -> hover
-    + policy | label: pointer -> xray | report: nitpicker -> xray
+    + policy | label: pointer -> hover  | report: nitpicker -> hover
+    + policy | label: pointer -> xray   | report: nitpicker -> xray
     + policy | label: usb_hid -> report | report: usb -> devices
 
 + start wm | caps: 1200 | priority: -2 | ram: 34M
   + binary init
   + provides
-  | + service Gui
-  | + service Report
-  | + service ROM
-  + route
-    + service ROM | label: config
-    | + parent | label: wm.config
-    + service Report | label_last: shape
-    | + child pointer
     + service Gui
-    | + child nitpicker
+    + service Report
+    + service ROM
+  + route
+    + service ROM    | label: config     | + parent | label: wm.config
+    + service Report | label_last: shape | + child pointer
+    + service Gui                        | + child nitpicker
     + any-service
       + parent
       + any-child
-- }
+-}
 
 install_config $config
 
@@ -861,6 +882,10 @@ proc check_qemu_version {qemu_version qemu_min qemu_max} {
 #
 # Boot modules
 #
+
+set fd [open [run_dir]/genode/focus w]
+puts $fd "focus | label: wm -> focus | domain: default\n-"
+close $fd
 
 set boot_modules { vm_seoul.cfg }
 lappend_if $use_genode_iso boot_modules genode.iso
@@ -908,11 +933,17 @@ if {$use_usb} {
 	append qemu_args " -device usb-mouse,bus=xhci.0"
 }
 
-append qemu_args " -accel kvm -cpu host"
 append qemu_args " -device VGA,vgamem_mb=4"
 
+if {$use_nvme_direct || $use_nic_direct } {
+	append qemu_args " -device intel-iommu,intremap=on"
+	append qemu_args " -cpu host -M q35,accel=kvm,kernel-irqchip=split"
+} else {
+	append qemu_args " -accel kvm -cpu host"
+}
+
 if { [have_include power_on/qemu] } {
-	if {[regexp -- {-accel kvm -cpu host} $qemu_args dummy]} {
+	if {[regexp -- {accel.kvm} $qemu_args dummy]} {
 	} else {
 		# Qemu TCG SVM is broken after $qemu_good_old and until before $qemu_good_new
 

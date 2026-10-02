@@ -1,11 +1,7 @@
 #
-# \brief  Seoul on Genode - for automated testing
+# \brief  Seoul on Genode - direct PCI passthrough to VM test
 # \author Alexander Boettcher
-# \date   2013-06-11
-#
-# This run script starts the Seoul VMM booting from a multiboot image.
-# It assumes that the module files are present at '<build-dir>/bin/'
-#
+# \date   2026
 
 assert {[have_spec x86]}
 assert {[have_spec foc] || [have_spec sel4] || [have_spec nova] || [have_spec hw]}
@@ -16,7 +12,7 @@ if {[have_cmd_switch --autopilot]} {
 		"Autopilot mode is not supported on this platform."
 
 	assert {![have_include power_on/qemu]} \
-		"Autopilot mode is not supported on this platform."	
+		"Autopilot mode is not supported on this platform."
 }
 
 set use_multiboot     0
@@ -27,6 +23,10 @@ set use_model_ide     0
 set use_block_vdi     0
 set use_block_ram     1
 set use_block_sata    0
+
+# disable Genode network support and use passthrough PCI network device
+set use_nic 0
+set use_nic_direct    1
 
 #
 # The test machine in autopilot mode has a usb hid test device which
@@ -40,7 +40,7 @@ set use_virtio        1
 
 set use_top           0
 
-set memory_vmm_vm     "512M"
+set memory_vmm_vm     "1512M"
 
 set vcpus_to_be_used  2
 
@@ -73,7 +73,7 @@ if {![file exists bin/$image]} {
 
 source ${genode_dir}/repos/chest/run/seoul.inc
 
-append qemu_args " -m 1536 "
+append qemu_args " -m 2536 "
 append_qemu_nic_args
 
 if { [have_cmd_switch --autopilot] } {
